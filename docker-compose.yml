@@ -1,0 +1,72 @@
+services:
+  backend:
+    build: ./backend
+    command: python manage.py runserver 0.0.0.0:8000
+    ports: ["8000:8000"]
+    env_file: .env
+    environment:
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      GO_QUEUE_KEY: ${GO_QUEUE_KEY:-sandbox:go}
+      GO_RESULT_PREFIX: ${GO_RESULT_PREFIX:-sandbox:result:}
+      SH_QUEUE_KEY: ${SH_QUEUE_KEY:-sandbox:sh}
+      SH_RESULT_PREFIX: ${SH_RESULT_PREFIX:-sandbox:sh:result:}
+    depends_on:
+      redis:
+        condition: service_healthy
+    volumes:
+      - ./backend:/app
+    networks: [sandboxnet]
+    restart: unless-stopped
+
+  frontend:
+    build: ./frontend
+    command: npm run dev -- --host 0.0.0.0
+    ports: ["3000:3000"]
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+    networks: [sandboxnet]
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - ./redis/data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    networks: [sandboxnet]
+    restart: unless-stopped
+
+  runner:
+    build: ./sandbox-runner
+    env_file: .env
+    environment:
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      GO_QUEUE_KEY: ${GO_QUEUE_KEY:-sandbox:go}
+      GO_RESULT_PREFIX: ${GO_RESULT_PREFIX:-sandbox:result:}
+      SH_QUEUE_KEY: ${SH_QUEUE_KEY:-sandbox:sh}
+      SH_RESULT_PREFIX: ${SH_RESULT_PREFIX:-sandbox:sh:result:}
+      TMPDIR: /work
+      GOPROXY: https://proxy.golang.org,direct
+      GOSUMDB: sum.golang.org
+    depends_on:
+      redis:
+        condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /work:exec,nosuid,nodev,size=64m,uid=10001,gid=10001,mode=1777
+      - /tmp:exec,nosuid,nodev,size=32m,uid=10001,gid=10001,mode=1777
+    mem_limit: 256m
+    cpus: 0.5
+    networks: [sandboxnet]
+    restart: unless-stopped
+
+networks:
+  sandboxnet:
+    driver: bridge
